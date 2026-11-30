@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCP/UDP Lab</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M7 11h12M7 16h18M7 21h8' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div>
+      <h1>TCP/UDP Lab</h1>
+      <p class="sub">Two real sockets, one emulated bad network. Watch reliability compete with latency.</p>
+    </div>
+  </div>
+  <div class="pills">
+    <span class="pill" id="pill-sse"><i></i>Dashboard stream</span>
+    <span class="pill tcp" id="pill-tcp"><i></i>TCP</span>
+    <span class="pill udp" id="pill-udp"><i></i>UDP</span>
+  </div>
+</header>
+
+<main class="grid">
+  <!-- Controls -->
+  <aside class="card controls">
+    <h2>Network conditions</h2>
+    <p class="hint">Applied to the client → server path of <b>both</b> protocols.</p>
+    <div class="presets" id="presets"></div>
+    <label class="slider"><span>Packet loss <b id="v-loss">0%</b></span>
+      <input type="range" id="loss" min="0" max="40" step="0.5" value="0"></label>
+    <label class="slider"><span>One-way delay <b id="v-delay">0 ms</b></span>
+      <input type="range" id="delay" min="0" max="400" step="5" value="0"></label>
+    <label class="slider"><span>Jitter <b id="v-jitter">±0 ms</b></span>
+      <input type="range" id="jitter" min="0" max="150" step="1" value="0"></label>
+    <h2 class="mt">Probe traffic</h2>
+    <label class="slider"><span>Probes per second <b id="v-rate">20/s</b></span>
+      <input type="range" id="rate" min="1" max="100" step="1" value="20"></label>
+    <label class="slider"><span>Payload size <b id="v-payload">64 B</b></span>
+      <input type="range" id="payload" min="0" max="1200" step="16" value="64"></label>
+    <div class="row">
+      <button id="btn-pause" class="btn">Pause</button>
+      <button id="btn-reset" class="btn ghost">Reset stats</button>
+    </div>
+    <p class="hint small" id="rto-hint"></p>
+  </aside>
+
+  <!-- Stat cards -->
+  <section class="card proto tcp" id="card-tcp">
+    <div class="proto-head"><h2><span class="dot"></span>TCP</h2><span class="tag">reliable · ordered · connection</span></div>
+    <div class="big"><span id="tcp-rtt">–</span><small>ms RTT</small></div>
+    <dl class="stats" id="tcp-stats"></dl>
+    <div class="bar"><div id="tcp-bar"></div></div>
+    <p class="bar-label" id="tcp-bar-label"></p>
+  </section>
+  <section class="card proto udp" id="card-udp">
+    <div class="proto-head"><h2><span class="dot"></span>UDP</h2><span class="tag">best-effort · unordered · connectionless</span></div>
+    <div class="big"><span id="udp-rtt">–</span><small>ms RTT</small></div>
+    <dl class="stats" id="udp-stats"></dl>
+    <div class="bar"><div id="udp-bar"></div></div>
+    <p class="bar-label" id="udp-bar-label"></p>
+  </section>
+
+  <!-- Chart -->
+  <section class="card chart-card">
+    <div class="card-head">
+      <h2>Round-trip time, last 30 s</h2>
+      <div class="legend">
+        <span><i class="sw tcp"></i>TCP</span><span><i class="sw udp"></i>UDP</span><span><i class="sw loss"></i>UDP datagram lost</span>
+        <label class="toggle"><input type="checkbox" id="logscale"> log scale</label>
+      </div>
+    </div>
+    <canvas id="chart" height="300"></canvas>
+    <div class="strips">
+      <div class="strip-row"><span>TCP</span><canvas id="strip-tcp" height="18"></canvas></div>
+      <div class="strip-row"><span>UDP</span><canvas id="strip-udp" height="18"></canvas></div>
+      <p class="hint small">Each cell is one probe (newest on the right). Green: delivered fast, amber: delivered slowly, red: lost.</p>
+    </div>
+  </section>
+
+  <!-- Throughput -->
+  <section class="card throughput">
+    <div class="card-head">
+      <h2>Bulk throughput test</h2>
+      <div class="row tight">
+        <select id="tp-size" aria-label="Transfer size">
+          <option value="1">1 MB</option><option value="5">5 MB</option>
+          <option value="10" selected>10 MB</option><option value="25">25 MB</option><option value="50">50 MB</option>
+        </select>
+        <button id="btn-tp" class="btn">Run test</button>
+      </div>
+    </div>
+    <p class="hint">Sends the same amount of data over a <b>new TCP connection</b> and as a <b>UDP blast</b> on the real loopback link (no emulation). TCP's flow control slows the sender down so nothing is lost; UDP fires as fast as it can and the receiver drops whatever its socket buffer can't hold.</p>
+    <div id="tp-status" class="tp-status"></div>
+    <table class="tp-table">
+      <thead><tr><th></th><th>Goodput</th><th>Delivered</th><th>Packets</th><th>Time</th></tr></thead>
+      <tbody id="tp-body"><tr><td colspan="5" class="muted">No test run yet.</td></tr></tbody>
+    </table>
+  </section>
+
+  <!-- Anatomy -->
+  <section class="card anatomy">
+    <div class="card-head">
+      <h2>Packet anatomy</h2>
+      <div class="seg" id="anat-tabs"><button data-p="tcp" class="on">TCP</button><button data-p="udp">UDP</button></div>
+    </div>
+    <div class="layers" id="layers"></div>
+    <table class="fields"><thead><tr><th>Field</th><th>Bytes (hex)</th><th>Value</th></tr></thead><tbody id="fields"></tbody></table>
+    <p class="hint small" id="anat-note"></p>
+  </section>
+
+  <!-- Log -->
+  <section class="card log">
+    <div class="card-head">
+      <h2>Protocol event log</h2>
+      <div class="seg" id="log-tabs"><button data-f="all" class="on">All</button><button data-f="tcp">TCP</button><button data-f="udp">UDP</button></div>
+    </div>
+    <ol id="events"></ol>
+  </section>
+
+  <!-- Explainer -->
+  <section class="card explain">
+    <h2>What am I looking at?</h2>
+    <div class="cols">
+      <div>
+        <h3>The setup</h3>
+        <p>A TCP echo server and a UDP echo server run in a separate process. Every tick the client sends one numbered probe over each protocol and times the echo. Both probes cross the same emulated link: same loss, same delay, same jitter.</p>
+      </div>
+      <div>
+        <h3>When a packet is lost</h3>
+        <p><b class="tcp-t">TCP</b> notices the missing ACK, waits for the retransmission timeout (RTO, doubled each retry) and sends it again. The data always arrives, but late. Because TCP delivers bytes in order, every probe behind the lost one waits too: <i>head-of-line blocking</i>. You see this as tall spikes in the chart.</p>
+        <p><b class="udp-t">UDP</b> has no ACKs. A lost datagram is simply gone (red marks), yet the probes around it arrive on time.</p>
+      </div>
+      <div>
+        <h3>So which is better?</h3>
+        <p>Use TCP when every byte matters: web pages, files, this dashboard's own HTTP connection. Use UDP when fresh data beats complete data: voice and video calls, games, DNS, live sensor feeds. QUIC (HTTP/3) builds its own reliability on top of UDP to avoid TCP's head-of-line blocking.</p>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>TCP/UDP Lab · pure Python asyncio sockets · <span id="target"></span></footer>
+<script src="/app.js"></script>
+</body>
+</html>
